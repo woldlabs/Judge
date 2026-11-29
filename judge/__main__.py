@@ -95,24 +95,51 @@ def _cmd_analyze(args: argparse.Namespace) -> int:
 
 
 def _cmd_evidence_pack(args: argparse.Namespace) -> int:
+    import json
+
     from judge.core.models import AnalysisResult
-    from judge.reporting.evidence_pack import export_evidence_pack
+    from judge.reporting.evidence_pack import (
+        SiteCoordinateError,
+        export_evidence_pack,
+        resolve_site_coordinates,
+    )
 
     report_path = Path(args.report)
     if not report_path.is_file():
         print(f"Report not found: {report_path}", file=sys.stderr)
         return 1
+    try:
+        raw = json.loads(report_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        print(f"ERROR: cannot read {report_path}: {exc}", file=sys.stderr)
+        return 2
+    if not isinstance(raw, dict):
+        print(f"ERROR: {report_path} must contain a JSON object", file=sys.stderr)
+        return 2
+    try:
+        lat, lon = resolve_site_coordinates(
+            default_lat=args.lat,
+            default_lon=args.lon,
+            source=raw if args.lat is None and args.lon is None else None,
+        )
+    except SiteCoordinateError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
     result = AnalysisResult.from_json(str(report_path))
     out = Path(args.output) if args.output else Path(f"evidence_pack_{result.session_id}.zip")
-    pack = export_evidence_pack(
-        result,
-        out,
-        default_lat=args.lat,
-        default_lon=args.lon,
-        include_clips=not args.no_clips,
-        clip_cap=args.clip_cap,
-        as_zip=not args.dir,
-    )
+    try:
+        pack = export_evidence_pack(
+            result,
+            out,
+            default_lat=lat,
+            default_lon=lon,
+            include_clips=not args.no_clips,
+            clip_cap=args.clip_cap,
+            as_zip=not args.dir,
+        )
+    except SiteCoordinateError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
     target = pack.zip_path or pack.pack_dir
     print(f"Evidence pack: {target}")
     print(f"  report.json events={len(result.events)} clips={pack.clips_exported} skipped={len(pack.clips_skipped)}")
@@ -165,8 +192,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--output",
         help="Output zip path (default: evidence_pack_<session>.zip) or directory with --dir",
     )
-    ep_p.add_argument("--lat", type=float, default=None, help="Default site latitude for Rift pin placeholder")
-    ep_p.add_argument("--lon", type=float, default=None, help="Default site longitude for Rift pin placeholder")
+    ep_p.add_argument("--lat", type=float, default=None, help="Site latitude (must be paired with --lon; finite, [-90, 90])")
+    ep_p.add_argument("--lon", type=float, default=None, help="Site longitude (must be paired with --lat; finite, [-180, 180])")
     ep_p.add_argument("--no-clips", action="store_true", help="Skip evidence clip extraction")
     ep_p.add_argument("--clip-cap", type=int, default=30, help="Max clips to export (default 30)")
     ep_p.add_argument(

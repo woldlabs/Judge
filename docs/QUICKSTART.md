@@ -48,7 +48,7 @@ python -m judge analyze /data/field_kit --sensitivity 0.45 --min-duration 0.05
 python -m judge evidence-pack reports/night_01.json -o packs/site_A.zip --lat 40.71 --lon -74.0
 ```
 
-`evidence-pack` is local-only (report.json + shapes.csv + optional clips). `--lat` / `--lon` are embedded in `report.json` (`default_lat` / `default_lon` and `parameters.site`) so Rift can pin the declared site; omitted fields stay absent (no silent NYC). Upload `report.json` into Rift for `judge` pins. Packs may contain sensitive field media. Rift must also read those embedded fields (see Rift #16) or form defaults can still pin NYC.
+`evidence-pack` is local-only (report.json + shapes.csv + optional clips). `--lat` / `--lon` are embedded in `report.json` (`default_lat` / `default_lon` and `parameters.site`) so Rift can pin the declared site. They must be a complete finite in-range pair (else exit 2, nothing written). Re-export without flags carries a complete pair forward from the source report; flags override. Otherwise omitted fields stay absent (no silent NYC). Upload `report.json` into Rift for `judge` pins. Packs may contain sensitive field media. Rift must also read those embedded fields (see Rift #16) or form defaults can still pin NYC.
 
 ## 5. Using Your Own Data in the GUI
 

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import csv
 import json
+import math
 import logging
 import shutil
 import zipfile
@@ -278,6 +279,76 @@ Default is local filesystem only. No network calls are made by this exporter.
 """
 
 
+class SiteCoordinateError(ValueError):
+    """Invalid or incomplete site coordinates (CLI exit 2; nothing is written)."""
+
+
+def _require_finite(value: Any, name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        try:
+            value = float(value)
+        except (TypeError, ValueError) as exc:
+            raise SiteCoordinateError(f"{name} must be a finite number, got {value!r}") from exc
+    if not math.isfinite(value):
+        raise SiteCoordinateError(f"{name} must be a finite number, got {value!r}")
+    return float(value)
+
+
+def validate_site_coordinates(
+    default_lat: Any,
+    default_lon: Any,
+) -> tuple[float, float]:
+    """Require a complete, finite, in-range lat/lon pair."""
+    if default_lat is None or default_lon is None:
+        raise SiteCoordinateError(
+            "lat and lon must both be provided; a half pair is refused"
+        )
+    lat = _require_finite(default_lat, "lat")
+    lon = _require_finite(default_lon, "lon")
+    if not (-90.0 <= lat <= 90.0):
+        raise SiteCoordinateError(f"lat must be in [-90, 90], got {lat}")
+    if not (-180.0 <= lon <= 180.0):
+        raise SiteCoordinateError(f"lon must be in [-180, 180], got {lon}")
+    return lat, lon
+
+
+def extract_site_coordinates(payload: Dict[str, Any]) -> tuple[Any, Any]:
+    """Read declared site from a pack/report dict (top-level, then parameters.site)."""
+    if not isinstance(payload, dict):
+        return None, None
+    lat = payload.get("default_lat")
+    lon = payload.get("default_lon")
+    params = payload.get("parameters")
+    site = params.get("site") if isinstance(params, dict) else None
+    if isinstance(site, dict):
+        if lat is None:
+            lat = site.get("lat")
+        if lon is None:
+            lon = site.get("lon")
+    return lat, lon
+
+
+def resolve_site_coordinates(
+    *,
+    default_lat: Any = None,
+    default_lon: Any = None,
+    source: Optional[Dict[str, Any]] = None,
+) -> tuple[Optional[float], Optional[float]]:
+    """Explicit flags override; otherwise carry forward from a source report/pack.
+
+    Returns ``(None, None)`` when no coordinates are declared. Raises
+    ``SiteCoordinateError`` on a half pair, non-finite value, or out-of-range.
+    """
+    if default_lat is not None or default_lon is not None:
+        return validate_site_coordinates(default_lat, default_lon)
+    if source:
+        lat, lon = extract_site_coordinates(source)
+        if lat is None and lon is None:
+            return None, None
+        return validate_site_coordinates(lat, lon)
+    return None, None
+
+
 def embed_site_coordinates(
     payload: Dict[str, Any],
     *,
@@ -288,21 +359,24 @@ def embed_site_coordinates(
 
     When lat/lon are provided, write them as top-level ``default_lat`` /
     ``default_lon`` and as ``parameters.site``. When omitted, those fields
-    are left absent (no silent NYC invent).
+    are left absent (no silent NYC invent) unless a complete pair can be
+    carried forward from the payload itself. A half pair, NaN, Infinity,
+    or out-of-range value is refused.
     """
     data = dict(payload)
-    if default_lat is None and default_lon is None:
+    resolved_lat, resolved_lon = resolve_site_coordinates(
+        default_lat=default_lat,
+        default_lon=default_lon,
+        source=data if default_lat is None and default_lon is None else None,
+    )
+    if resolved_lat is None and resolved_lon is None:
         return data
-    if default_lat is not None:
-        data["default_lat"] = float(default_lat)
-    if default_lon is not None:
-        data["default_lon"] = float(default_lon)
+    data["default_lat"] = resolved_lat
+    data["default_lon"] = resolved_lon
     params = dict(data.get("parameters") or {})
     site = dict(params.get("site") or {}) if isinstance(params.get("site"), dict) else {}
-    if default_lat is not None:
-        site["lat"] = float(default_lat)
-    if default_lon is not None:
-        site["lon"] = float(default_lon)
+    site["lat"] = resolved_lat
+    site["lon"] = resolved_lon
     params["site"] = site
     data["parameters"] = params
     return data
@@ -320,7 +394,10 @@ def _write_report_json(
         default_lat=default_lat,
         default_lon=default_lon,
     )
-    path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+    path.write_text(
+        json.dumps(payload, indent=2, ensure_ascii=False, allow_nan=False),
+        encoding="utf-8",
+    )
 
 
 def export_evidence_pack(
@@ -341,7 +418,19 @@ def export_evidence_pack(
     left in place for inspection; the zip is the shareable artifact.
 
     If ``as_zip`` is False, ``output`` is treated as a directory path.
+
+    ``default_lat`` / ``default_lon`` must be a complete finite in-range pair,
+    or both omitted. Omitted flags carry forward a complete pair from the
+    result (top-level or ``parameters.site``). Invalid or half pairs raise
+    ``SiteCoordinateError`` before any pack files are written.
     """
+    resolved_lat, resolved_lon = resolve_site_coordinates(
+        default_lat=default_lat,
+        default_lon=default_lon,
+        source=result.to_dict() if default_lat is None and default_lon is None else None,
+    )
+    default_lat, default_lon = resolved_lat, resolved_lon
+
     output = Path(output)
     if as_zip:
         zip_path = output if output.suffix.lower() == ".zip" else output.with_suffix(".zip")
