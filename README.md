@@ -84,7 +84,7 @@ python -m judge version
 
 ### Judge → Rift evidence pack (local-only)
 
-After analysis, export a single zip/folder for Rift’s Judge import path (`report.json` + `shapes.csv` + optional `clips/` + README with site lat/lon placeholders):
+After analysis, export a single zip/folder for Rift’s Judge import path (`report.json` + `shapes.csv` + optional `clips/` + README). When you pass `--lat` / `--lon`, those values are written into `report.json` as `default_lat` / `default_lon` and `parameters.site` (the Rift import target), not only the README. Both must be present, finite, and in range (`lat` in [-90, 90], `lon` in [-180, 180]); a half pair, NaN, Infinity, or out-of-range value is a usage error (exit 2) and nothing is written. If omitted, a complete pair already on the source `report.json` is carried forward; explicit flags override. Otherwise those fields are absent (Judge does not invent NYC) and the README still shows `REPLACE_ME`:
 
 ```bash
 python -m judge analyze observation_night_01.mp4 -o reports/observation_night_01 --format json
