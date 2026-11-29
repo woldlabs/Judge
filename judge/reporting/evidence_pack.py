@@ -278,6 +278,51 @@ Default is local filesystem only. No network calls are made by this exporter.
 """
 
 
+def embed_site_coordinates(
+    payload: Dict[str, Any],
+    *,
+    default_lat: Optional[float],
+    default_lon: Optional[float],
+) -> Dict[str, Any]:
+    """Copy of an AnalysisResult dict with Rift-readable site coordinates.
+
+    When lat/lon are provided, write them as top-level ``default_lat`` /
+    ``default_lon`` and as ``parameters.site``. When omitted, those fields
+    are left absent (no silent NYC invent).
+    """
+    data = dict(payload)
+    if default_lat is None and default_lon is None:
+        return data
+    if default_lat is not None:
+        data["default_lat"] = float(default_lat)
+    if default_lon is not None:
+        data["default_lon"] = float(default_lon)
+    params = dict(data.get("parameters") or {})
+    site = dict(params.get("site") or {}) if isinstance(params.get("site"), dict) else {}
+    if default_lat is not None:
+        site["lat"] = float(default_lat)
+    if default_lon is not None:
+        site["lon"] = float(default_lon)
+    params["site"] = site
+    data["parameters"] = params
+    return data
+
+
+def _write_report_json(
+    result: AnalysisResult,
+    path: Path,
+    *,
+    default_lat: Optional[float],
+    default_lon: Optional[float],
+) -> None:
+    payload = embed_site_coordinates(
+        result.to_dict(),
+        default_lat=default_lat,
+        default_lon=default_lon,
+    )
+    path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
 def export_evidence_pack(
     result: AnalysisResult,
     output: str | Path,
@@ -312,7 +357,9 @@ def export_evidence_pack(
     clips_dir.mkdir(exist_ok=True)
 
     report_json = pack_dir / "report.json"
-    result.save_json(str(report_json))
+    _write_report_json(
+        result, report_json, default_lat=default_lat, default_lon=default_lon
+    )
 
     shapes_csv = pack_dir / "shapes.csv"
     write_shapes_catalog(result.events, shapes_csv)

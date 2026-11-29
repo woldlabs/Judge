@@ -179,3 +179,66 @@ def test_cli_evidence_pack_runs(tmp_path, capsys):
     assert out.is_file()
     printed = capsys.readouterr().out
     assert "Evidence pack" in printed or "pack" in printed.lower()
+
+
+def test_export_embeds_lat_lon_in_report_json(tmp_path):
+    result = _sample_result()
+    pack = export_evidence_pack(
+        result,
+        tmp_path / "field_pack",
+        default_lat=47.66,
+        default_lon=-122.35,
+        include_clips=False,
+        as_zip=False,
+    )
+    data = json.loads(pack.report_json.read_text(encoding="utf-8"))
+    assert data["default_lat"] == 47.66
+    assert data["default_lon"] == -122.35
+    assert data["parameters"]["site"]["lat"] == 47.66
+    assert data["parameters"]["site"]["lon"] == -122.35
+    # original result object is not mutated with invented site coords
+    assert "site" not in (result.parameters or {})
+    manifest = json.loads(pack.manifest_json.read_text(encoding="utf-8"))
+    assert manifest["default_lat"] == 47.66
+    assert manifest["default_lon"] == -122.35
+
+
+def test_export_without_lat_lon_does_not_invent_nyc(tmp_path):
+    result = _sample_result()
+    pack = export_evidence_pack(result, tmp_path / "pack_dir", include_clips=False, as_zip=False)
+    data = json.loads(pack.report_json.read_text(encoding="utf-8"))
+    assert "default_lat" not in data
+    assert "default_lon" not in data
+    assert "site" not in (data.get("parameters") or {})
+    # no silent NYC invent
+    blob = pack.report_json.read_text(encoding="utf-8")
+    assert "40.71" not in blob
+    assert "-74.0" not in blob
+    readme = pack.readme.read_text(encoding="utf-8")
+    assert "REPLACE_ME" in readme
+
+
+def test_cli_evidence_pack_embeds_coords_in_report(tmp_path):
+    result = _sample_result()
+    report = tmp_path / "result.json"
+    result.save_json(str(report))
+    out = tmp_path / "cli_pack"
+    rc = main(
+        [
+            "evidence-pack",
+            str(report),
+            "-o",
+            str(out),
+            "--lat",
+            "47.66",
+            "--lon",
+            "-122.35",
+            "--no-clips",
+            "--dir",
+        ]
+    )
+    assert rc == 0
+    data = json.loads((out / "report.json").read_text(encoding="utf-8"))
+    assert data["default_lat"] == 47.66
+    assert data["default_lon"] == -122.35
+    assert data["parameters"]["site"] == {"lat": 47.66, "lon": -122.35}
