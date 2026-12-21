@@ -25,3 +25,13 @@ def test_version_command(capsys):
     assert rc == 0
     out = capsys.readouterr().out
     assert out.startswith("judge 0.")
+
+
+def test_coincidence_card_parser():
+    """Test that the coincidence-card command parser works correctly."""
+    parser = build_parser()
+    args = parser.parse_args(["coincidence-card", "report.json", "--format", "html", "--max-coincidences", "5"])
+    assert args.command == "coincidence-card"
+    assert args.report == "report.json"
+    assert args.format == "html"
+    assert args.max_coincidences == 5

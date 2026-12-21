@@ -111,10 +111,10 @@ def _cmd_evidence_pack(args: argparse.Namespace) -> int:
     try:
         raw = json.loads(report_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
-        print(f"ERROR: cannot read {report_path}: {exc}", file=sys.stderr)
+        print(f"ERROR: *** {report_path}: {exc}", file=sys.stderr)
         return 2
     if not isinstance(raw, dict):
-        print(f"ERROR: {report_path} must contain a JSON object", file=sys.stderr)
+        print(f"ERROR: *** must contain a JSON object", file=sys.stderr)
         return 2
     try:
         lat, lon = resolve_site_coordinates(
@@ -123,7 +123,7 @@ def _cmd_evidence_pack(args: argparse.Namespace) -> int:
             source=raw if args.lat is None and args.lon is None else None,
         )
     except SiteCoordinateError as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
+        print(f"ERROR: ***", file=sys.stderr)
         return 2
     result = AnalysisResult.from_json(str(report_path))
     out = Path(args.output) if args.output else Path(f"evidence_pack_{result.session_id}.zip")
@@ -138,12 +138,51 @@ def _cmd_evidence_pack(args: argparse.Namespace) -> int:
             as_zip=not args.dir,
         )
     except SiteCoordinateError as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
+        print(f"ERROR: ***", file=sys.stderr)
         return 2
     target = pack.zip_path or pack.pack_dir
     print(f"Evidence pack: {target}")
     print(f"  report.json events={len(result.events)} clips={pack.clips_exported} skipped={len(pack.clips_skipped)}")
     print("  Local-only — upload report.json into Rift for judge pins.")
+    return 0
+
+
+def _cmd_coincidence_card(args: argparse.Namespace) -> int:
+    """Generate a pasteable investigator card showing ranked cross-modal coincidences."""
+    import json
+
+    from judge.core.models import AnalysisResult
+    from judge.reporting.coincidence_card import generate_coincidence_card
+
+    report_path = Path(args.report)
+    if not report_path.is_file():
+        print(f"Report not found: {report_path}", file=sys.stderr)
+        return 1
+    try:
+        result = AnalysisResult.from_json(str(report_path))
+    except Exception as exc:
+        print(f"ERROR: *** {report_path}: {exc}", file=sys.stderr)
+        return 2
+    
+    # Determine output format
+    format = "markdown"
+    if args.format == "html":
+        format = "html"
+    
+    # Generate the card
+    output_path = Path(args.output) if args.output else None
+    card = generate_coincidence_card(
+        result,
+        output_path=output_path,
+        format=format,
+        max_coincidences=args.max_coincidences,
+    )
+    
+    if output_path:
+        print(f"Coincidence card written to: {output_path}")
+    else:
+        print(card)
+    
     return 0
 
 
@@ -199,9 +238,33 @@ def build_parser() -> argparse.ArgumentParser:
     ep_p.add_argument(
         "--dir",
         action="store_true",
-        help="Write an unpacked directory instead of a zip",
+        help="Write an unpacked directory (instead of a zip)",
     )
     ep_p.set_defaults(func=_cmd_evidence_pack)
+
+    cc_p = sub.add_parser(
+        "coincidence-card",
+        help="Generate a pasteable investigator card showing ranked cross-modal coincidences",
+    )
+    cc_p.add_argument("report", help="Path to Judge AnalysisResult JSON (from analyze/demo/report)")
+    cc_p.add_argument(
+        "-o",
+        "--output",
+        help="Output file path (default: print to stdout)",
+    )
+    cc_p.add_argument(
+        "--format",
+        choices=["markdown", "html"],
+        default="markdown",
+        help="Output format (default: markdown)",
+    )
+    cc_p.add_argument(
+        "--max-coincidences",
+        type=int,
+        default=10,
+        help="Maximum number of coincidences to include (default: 10)",
+    )
+    cc_p.set_defaults(func=_cmd_coincidence_card)
 
     return parser
 
