@@ -9,9 +9,12 @@ from __future__ import annotations
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 from datetime import datetime, timezone
+import html
 import json
 
-from judge.core.models import AnalysisResult, AnomalyEvent, Modality
+from judge.core.models import AnalysisResult, AnomalyEvent
+
+_FORMATS = {"markdown", "html"}
 
 
 def generate_coincidence_card(
@@ -32,6 +35,9 @@ def generate_coincidence_card(
     Returns:
         The generated card as a string
     """
+    if format not in _FORMATS:
+        raise ValueError(f"unsupported coincidence-card format: {format}")
+
     # Extract cross-modal coincidences (events tagged with "cross-modal")
     coincidences = [e for e in result.events if "cross-modal" in (e.tags or [])]
     
@@ -42,6 +48,9 @@ def generate_coincidence_card(
         card = _generate_empty_card(result)
     else:
         card = _generate_coincidence_card(result, coincidences)
+
+    if format == "html":
+        card = _as_html(card)
     
     if output_path:
         out = Path(output_path)
@@ -120,6 +129,18 @@ def _generate_coincidence_card(result: AnalysisResult, coincidences: List[Anomal
     lines.append("")
     
     return "\n".join(lines)
+
+
+def _as_html(markdown: str) -> str:
+    """Return a real HTML document. The caller asked for html, not markdown."""
+    body = html.escape(markdown, quote=True)
+    return (
+        "<!DOCTYPE html>\n"
+        '<html lang="en"><head><meta charset="utf-8">'
+        "<title>Judge Coincidence Card</title></head><body>\n"
+        f"<pre>{body}</pre>\n"
+        "</body></html>\n"
+    )
 
 
 def _get_modalities(event: AnomalyEvent) -> str:
